@@ -70,3 +70,11 @@ Thumbs.db
 # Keep documentation, source code, tests,
 # CI/CD workflows and deployment configs
 # ==========================================
+
+# Additional deployment and secret protection entries
+.vercel/
+deployment-reports/
+firebase-admin*.json
+*-adminsdk-*.json
+*.pem
+*.key
