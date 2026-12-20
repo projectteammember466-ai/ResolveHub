@@ -242,21 +242,9 @@ function App() {
                   </span>
                   <h3 className="fw-extrabold text-secondary mb-3">My Notifications</h3>
                   <div className="d-flex flex-column gap-3">
-                    {[
-                      { id: 1, title: 'Complaint RJCIVIC-JOD-9921 Assigned to Rajesh Kumar', desc: 'Your grievance regarding sewer overflow near Gandhi Park Shastri Nagar has been approved and assigned to a field worker.', date: 'Today, 11:15 AM', type: 'info', icon: 'bi-info-circle-fill' },
-                      { id: 2, title: 'Complaint RJCIVIC-JOD-9812 Marked Resolved!', desc: 'Pipeline leakage in Sardarpura Sector block D has been fully resolved. Click "Rate Work" in Complaints page to confirm.', date: 'Yesterday, 01:45 PM', type: 'success', icon: 'bi-check-circle-fill' }
-                    ].map(n => (
-                      <div key={n.id} className="p-3 border rounded-3 bg-light d-flex align-items-start gap-3">
-                        <div className={`rounded-circle p-2 d-flex align-items-center justify-content-center ${n.type === 'success' ? 'bg-success text-white' : 'bg-primary text-white'}`} style={{ width: '32px', height: '32px' }}>
-                          <i className={`bi ${n.icon}`}></i>
-                        </div>
-                        <div>
-                          <strong className="text-secondary d-block small" style={{ fontSize: '0.8rem' }}>{n.title}</strong>
-                          <span className="text-muted d-block small mt-0.5" style={{ fontSize: '0.74rem' }}>{n.desc}</span>
-                          <span className="text-muted d-block font-monospace text-xxs mt-1" style={{ fontSize: '0.62rem' }}>{n.date}</span>
-                        </div>
-                      </div>
-                    ))}
+                    <div className="p-4 border rounded-3 bg-light text-center text-muted small">
+                      No live notifications yet.
+                    </div>
                   </div>
                 </div>
               </div>
@@ -331,7 +319,7 @@ function App() {
 
           {activePage === 'Emergency' && (
             <div className="animate-fade-in" style={{ paddingTop: '100px' }}>
-              <EmergencyHelp />
+              <EmergencyHelp authenticatedUser={authenticatedUser} setActivePage={setActivePage} />
             </div>
           )}
 

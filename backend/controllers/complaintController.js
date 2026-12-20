@@ -6,123 +6,194 @@ import { createComplaintService, addTimelineEvent } from '../services/complaintS
 import { createNotificationService } from '../services/notificationService.js';
 import { uploadBase64ToStorage } from '../services/uploadService.js';
 
+const withTimeout = (promise, ms, label) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms))
+  ]);
+
+const sortNewestFirst = (list) =>
+  list.sort((a, b) => new Date(b.createdAt || b.timestamp || 0) - new Date(a.createdAt || a.timestamp || 0));
+
+const matchesDepartment = (complaint, officerDept = '') => {
+  if (!officerDept) return true;
+  const target = officerDept.toLowerCase().replace(/\s*department\s*$/i, '').trim();
+  const cDept = (complaint.departmentName || complaint.department || '').toLowerCase();
+  return cDept.includes(target);
+};
+
 /**
- * Creates a new grievance ticket, auto-maps SLA/departments, uploads images, and saves record.
+ * Creates a new grievance ticket, writes Firestore first, then runs slow side effects asynchronously.
  */
 export const createComplaint = async (req, res) => {
   try {
     const uid = req.user.uid || req.user.email;
-    const { 
+    const {
       category, subCategory, title, description,
       district, ulbType, ulbName, wardNumber, areaColony, address,
-      latitude, longitude, accuracy, locationSource,
-      photo, beforePhotos, voiceNote, documents, isEmergency
+      latitude, longitude, accuracy, locationSource, gps, landmark,
+      photo, beforePhotos, voiceNote, documents, isEmergency, isTest, source
     } = req.body;
-    
+
     const departmentName = mapCategoryToDepartment(category);
-    const complaintId = generateComplaintId(district, ulbName, isEmergency);
-    const priority = isEmergency ? 'Critical' : (req.body.priority || 'Normal');
-    const { slaHours, slaDeadline } = calculateSla(priority, isEmergency);
-    
-    let photoURL = '';
-    if (photo) {
-      photoURL = await uploadBase64ToStorage(photo, `complaints/${complaintId}/before.jpg`);
-    } else if (beforePhotos) {
-      photoURL = await uploadBase64ToStorage(beforePhotos, `complaints/${complaintId}/before.jpg`);
-    }
+    const complaintId = generateComplaintId(district, ulbName, !!isEmergency);
+    const priority = isEmergency ? (req.body.priority || 'Critical') : (req.body.priority || 'Normal');
+    const { slaHours, slaDeadline } = calculateSla(priority, !!isEmergency);
+    const now = new Date().toISOString();
 
     const complaintData = {
       complaintId,
-      id: complaintId, // Alias for compatibility
+      id: complaintId,
+      userId: uid,
       citizenId: uid,
-      citizenName: req.user.name || 'Citizen',
-      citizenEmail: req.user.email || '',
-      citizenPhone: req.user.phone || '',
-      
+      citizenName: req.body.citizenName || req.user.name || 'Citizen',
+      citizenEmail: req.body.citizenEmail || req.user.email || '',
+      citizenPhone: req.body.citizenPhone || req.user.phone || '',
+
       category: category || 'Other',
       subCategory: subCategory || '',
-      title: title || 'Civic Issue',
+      title: title || (isEmergency ? `Emergency: ${category || 'Civic Hazard'}` : 'Civic Issue'),
       description: description || '',
-      
+
       district: district || '',
       ulbType: ulbType || '',
       ulbName: ulbName || '',
       wardNumber: wardNumber || '',
       areaColony: areaColony || '',
-      address: address || '',
-      
+      address: address || landmark || '',
+      landmark: landmark || '',
+      gps: gps || '',
+
       latitude: latitude || null,
       longitude: longitude || null,
       accuracy: accuracy || null,
       locationSource: locationSource || 'CURRENT_LOCATION',
-      
+
       departmentId: departmentName.replace(/\s+/g, '_'),
       departmentName,
-      
+
       priority,
       slaHours,
       slaDeadline,
       status: 'Submitted',
-      
-      photo: photoURL,
-      beforePhotos: photoURL ? [photoURL] : [],
+
+      photo: '',
+      beforePhotos: [],
       afterPhotos: [],
       voiceNote: voiceNote || '',
       documents: documents || [],
-      
+
       isEmergency: !!isEmergency,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
+      ...(isTest ? { isTest: true } : {}),
+      ...(source ? { source } : {}),
+      createdAt: now,
+      updatedAt: now
     };
-    
-    const result = await createComplaintService(complaintData);
-    
-    await createNotificationService(uid, 'Grievance Lodged', `Aapki shikayat ticket ${complaintId} register ho gayi hai.`);
-    res.status(201).json(result);
+
+    // Primary write FIRST so caller receives fast confirmation
+    await db.collection('complaints').doc(complaintId).set(complaintData);
+    res.status(201).json(complaintData);
+
+    // Non-blocking secondary work (timeline, photo upload, notification)
+    const imagePayload = photo || beforePhotos || null;
+    const secondaryTasks = [
+      withTimeout(
+        addTimelineEvent(complaintId, {
+          status: 'Submitted',
+          title: isEmergency ? 'Emergency Grievance Lodged' : 'Grievance Lodged',
+          description: isEmergency
+            ? 'Emergency complaint registered via Emergency Grievance Gateway.'
+            : 'Complaint successfully registered.',
+          updatedBy: complaintData.citizenName,
+          updatedByRole: req.user.role || 'Citizen',
+          timestamp: now
+        }),
+        8000,
+        'timeline'
+      ),
+      withTimeout(
+        createNotificationService(
+          uid,
+          isEmergency ? 'Emergency Grievance Lodged' : 'Grievance Lodged',
+          `Your complaint ticket ${complaintId} has been registered.`
+        ),
+        8000,
+        'notification'
+      )
+    ];
+
+    if (imagePayload) {
+      secondaryTasks.push(
+        withTimeout(
+          uploadBase64ToStorage(imagePayload, `complaints/${complaintId}/before.jpg`),
+          15000,
+          'photo-upload'
+        ).then(async (photoURL) => {
+          if (photoURL) {
+            await db.collection('complaints').doc(complaintId).update({
+              photo: photoURL,
+              beforePhotos: [photoURL],
+              updatedAt: new Date().toISOString()
+            });
+          }
+        })
+      );
+    }
+
+    Promise.allSettled(secondaryTasks).then((results) => {
+      results.forEach((r, idx) => {
+        if (r.status === 'rejected') {
+          console.error(`[complaint ${complaintId}] secondary task #${idx} failed:`, r.reason?.message || r.reason);
+        }
+      });
+    });
   } catch (error) {
     console.error("Error creating complaint:", error);
-    res.status(500).json({ error: "Failed to lodge complaint" });
+    if (!res.headersSent) {
+      res.status(500).json({ error: "Failed to lodge complaint" });
+    }
   }
 };
 
 /**
- * Returns a list of complaints filtered by caller role visibility rules.
+ * Returns a list of complaints filtered by caller role visibility rules (sorted newest-first in memory).
  */
 export const getComplaints = async (req, res) => {
   try {
     const uid = req.user.uid || req.user.email;
-    const role = req.user.role.toUpperCase();
-    
-    let query = db.collection('complaints');
-    let snap;
-    
-    if (role === 'SUPER ADMIN' || role === 'ADMIN' || role === 'SUPER_ADMIN') {
-      snap = await query.get();
-    } else if (role === 'DEPARTMENT OFFICER' || role === 'OFFICER') {
-      if (req.user.ulbName) {
-        query = query.where('ulbName', '==', req.user.ulbName);
-      }
-      snap = await query.get();
-    } else if (role === 'WORKER') {
-      snap = await query.get();
-      const complaints = [];
-      snap.forEach(doc => {
-        const data = doc.data();
-        if (data.assignedWorker && (data.assignedWorker.name === req.user.name || data.assignedWorkerId === uid)) {
-          complaints.push(data);
-        }
-      });
-      return res.status(200).json(complaints);
-    } else {
-      query = query.where('citizenId', '==', uid);
-      snap = await query.get();
-    }
-    
-    const complaints = [];
+    const role = (req.user.role || 'Citizen').toUpperCase();
+
+    const snap = await db.collection('complaints').get();
+    const all = [];
     snap.forEach(doc => {
-      complaints.push(doc.data());
+      all.push({ id: doc.id, ...doc.data() });
     });
-    res.status(200).json(complaints);
+
+    let result;
+    if (role === 'SUPER ADMIN' || role === 'ADMIN' || role === 'SUPER_ADMIN') {
+      result = all;
+    } else if (role === 'DEPARTMENT OFFICER' || role === 'OFFICER') {
+      const officerDept = req.user.department || '';
+      if (officerDept) {
+        result = all.filter(c => matchesDepartment(c, officerDept));
+      } else if (req.user.ulbName) {
+        result = all.filter(c => (c.ulbName || c.ulb || '') === req.user.ulbName);
+      } else {
+        result = all;
+      }
+    } else if (role === 'WORKER') {
+      const workerDept = req.user.department || '';
+      result = all.filter(c => {
+        const assigned = c.assignedWorkerId === uid || (c.assignedWorker && c.assignedWorker.name === req.user.name);
+        const inDept = workerDept ? matchesDepartment(c, workerDept) : false;
+        return assigned || inDept;
+      });
+    } else {
+      // Strictly scope citizens to their own complaints only
+      result = all.filter(c => c.citizenId === uid || c.userId === uid);
+    }
+
+    res.status(200).json(sortNewestFirst(result));
   } catch (error) {
     console.error("Error fetching complaints:", error);
     res.status(500).json({ error: "Failed to load complaints" });
@@ -130,19 +201,21 @@ export const getComplaints = async (req, res) => {
 };
 
 /**
- * Returns only the complaints belonging to the logged-in citizen.
+ * Returns only the complaints belonging to the logged-in citizen, sorted newest-first in memory.
  */
 export const getMyComplaints = async (req, res) => {
   try {
     const uid = req.user.uid || req.user.email;
-    const query = db.collection('complaints').where('citizenId', '==', uid);
-    const snap = await query.get();
-    
+    const snap = await db.collection('complaints').get();
+
     const complaints = [];
     snap.forEach(doc => {
-      complaints.push(doc.data());
+      const data = { id: doc.id, ...doc.data() };
+      if (data.citizenId === uid || data.userId === uid) {
+        complaints.push(data);
+      }
     });
-    res.status(200).json(complaints);
+    res.status(200).json(sortNewestFirst(complaints));
   } catch (error) {
     console.error("Error fetching my complaints:", error);
     res.status(500).json({ error: "Failed to load your complaints" });
@@ -150,7 +223,7 @@ export const getMyComplaints = async (req, res) => {
 };
 
 /**
- * Retrieves details and timeline history for a specific complaint ID.
+ * Retrieves details and timeline history for a specific complaint ID (enforces ownership for citizens).
  */
 export const getComplaintById = async (req, res) => {
   const { complaintId } = req.params;
@@ -159,18 +232,24 @@ export const getComplaintById = async (req, res) => {
     if (!docSnap.exists) {
       return res.status(404).json({ error: "Complaint not found" });
     }
-    
+
     const complaintData = docSnap.data();
-    
+    const uid = req.user.uid || req.user.email;
+    const role = (req.user.role || 'Citizen').toUpperCase();
+    const isStaff = ['SUPER ADMIN', 'ADMIN', 'SUPER_ADMIN', 'DEPARTMENT OFFICER', 'OFFICER', 'WORKER'].includes(role);
+    if (!isStaff && complaintData.citizenId !== uid && complaintData.userId !== uid) {
+      return res.status(403).json({ error: "Forbidden: You do not have access to this complaint" });
+    }
+
     const timelineSnap = await db.collection('complaints').doc(complaintId).collection('timeline').get();
     const timeline = [];
     timelineSnap.forEach(t => {
       timeline.push(t.data());
     });
-    
+
     timeline.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
     complaintData.timeline = timeline;
-    
+
     res.status(200).json(complaintData);
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch complaint details" });

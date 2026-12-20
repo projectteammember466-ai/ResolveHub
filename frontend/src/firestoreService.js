@@ -312,59 +312,66 @@ export function clearQueryCache() {
   queryCache.clear();
 }
 
+const BACKEND_ORIGIN = API_BASE_URL.replace(/\/api\/?$/, '');
+
+/**
+ * Lightweight fire-and-forget health warm-up call for Render free-tier cold starts.
+ */
+export function warmUpBackend() {
+  fetch(`${BACKEND_ORIGIN}/health`, { method: 'GET', mode: 'cors' }).catch(() => {});
+}
+
 /**
  * Fetches only the logged-in citizen's complaints from the backend.
+ * Throws on network/HTTP errors so the UI can show an error state with retry.
  */
-export async function getMyComplaints() {
-  try {
-    const cacheKey = 'my_complaints';
+export async function getMyComplaints(skipCache = false) {
+  const cacheKey = 'my_complaints';
+  if (!skipCache) {
     const cached = getCachedData(cacheKey);
     if (cached) return cached;
-
-    const headers = await getAuthHeader();
-    const response = await fetch(`${API_BASE_URL}/complaints/my`, {
-      headers
-    });
-    if (!response.ok) return [];
-    const data = await response.json();
-    setCachedData(cacheKey, data);
-    return data;
-  } catch (error) {
-    console.error("Error fetching my complaints:", error);
-    return [];
   }
+
+  const headers = await getAuthHeader();
+  const response = await fetch(`${API_BASE_URL}/complaints/my`, { headers });
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => ({}));
+    throw new Error(errBody.error || `Failed to load your complaints (HTTP ${response.status})`);
+  }
+  const data = await response.json();
+  setCachedData(cacheKey, data);
+  return Array.isArray(data) ? data : [];
 }
 
 /**
  * Queries complaints dynamically.
+ * Throws on network/HTTP errors so the UI never mistakes an error for an empty list.
  */
-export async function getComplaints(filters = {}) {
-  try {
-    const queryParams = new URLSearchParams();
-    
-    if (filters.citizenId) queryParams.append('citizenId', filters.citizenId);
-    if (filters.category && filters.category !== 'all') queryParams.append('category', filters.category);
-    if (filters.ward && filters.ward !== 'all') queryParams.append('ward', filters.ward);
-    if (filters.status && filters.status !== 'all') queryParams.append('status', filters.status);
-    if (filters.district && filters.district !== 'all') queryParams.append('district', filters.district);
-    if (filters.department && filters.department !== 'all') queryParams.append('department', filters.department);
-    
-    const cacheKey = `complaints_${queryParams.toString()}`;
+export async function getComplaints(filters = {}, skipCache = false) {
+  const queryParams = new URLSearchParams();
+
+  if (filters.citizenId) queryParams.append('citizenId', filters.citizenId);
+  if (filters.category && filters.category !== 'all') queryParams.append('category', filters.category);
+  if (filters.ward && filters.ward !== 'all') queryParams.append('ward', filters.ward);
+  if (filters.status && filters.status !== 'all') queryParams.append('status', filters.status);
+  if (filters.district && filters.district !== 'all') queryParams.append('district', filters.district);
+  if (filters.department && filters.department !== 'all') queryParams.append('department', filters.department);
+
+  const cacheKey = `complaints_${queryParams.toString()}`;
+  if (!skipCache) {
     const cached = getCachedData(cacheKey);
     if (cached) return cached;
-
-    const headers = await getAuthHeader();
-    const response = await fetch(`${API_BASE_URL}/complaints?${queryParams.toString()}`, {
-      headers
-    });
-    if (!response.ok) return [];
-    const data = await response.json();
-    setCachedData(cacheKey, data);
-    return data;
-  } catch (error) {
-    console.error("Error fetching complaints list:", error);
-    return [];
   }
+
+  const headers = await getAuthHeader();
+  const response = await fetch(`${API_BASE_URL}/complaints?${queryParams.toString()}`, { headers });
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => ({}));
+    throw new Error(errBody.error || `Failed to load complaints (HTTP ${response.status})`);
+  }
+  const data = await response.json();
+  setCachedData(cacheKey, data);
+  return Array.isArray(data) ? data : [];
 }
 
 /**
@@ -474,73 +481,60 @@ export async function reopenComplaint(complaintId, reason, description, photoFil
 }
 
 /**
- * Fetches dashboard counters and datasets.
+ * Fetches real dashboard counters and datasets from backend/Firestore (no mock fallbacks).
  */
 export async function getDashboardStats() {
-  try {
-    const headers = await getAuthHeader();
-    const compResponse = await fetch(`${API_BASE_URL}/complaints`, { headers });
-    const complaints = compResponse.ok ? await compResponse.json() : [];
-    
-    let totalUsers = 241;
-    let totalWorkers = 32;
-    let totalOfficers = 8;
-    let totalDepartments = 5;
-    
-    try {
-      const statsResponse = await fetch(`${API_BASE_URL}/dashboard/admin`, { headers });
-      if (statsResponse.ok) {
-        const stats = await statsResponse.json();
-        totalUsers = stats.totalUsers || totalUsers;
-        totalWorkers = stats.totalWorkers || totalWorkers;
-        totalOfficers = stats.totalOfficers || totalOfficers;
-        totalDepartments = stats.totalDepartments || totalDepartments;
-      }
-    } catch (e) {
-      // Catch admin limits
-    }
-    
-    return {
-      complaints,
-      totalUsers,
-      totalWorkers,
-      totalOfficers,
-      totalDepartments
-    };
-  } catch (error) {
-    console.error("Error fetching stats:", error);
-    return { complaints: [], totalUsers: 241, totalWorkers: 32, totalOfficers: 8, totalDepartments: 5 };
+  const headers = await getAuthHeader();
+  const [compResponse, statsResponse] = await Promise.all([
+    fetch(`${API_BASE_URL}/complaints`, { headers }),
+    fetch(`${API_BASE_URL}/dashboard/admin`, { headers })
+  ]);
+
+  if (!compResponse.ok) {
+    const errBody = await compResponse.json().catch(() => ({}));
+    throw new Error(errBody.error || `Failed to load complaints (HTTP ${compResponse.status})`);
   }
+  const complaints = await compResponse.json();
+  const stats = statsResponse.ok ? await statsResponse.json() : {};
+
+  return {
+    complaints: Array.isArray(complaints) ? complaints : [],
+    totalUsers: stats.totalUsers ?? 0,
+    totalWorkers: stats.totalWorkers ?? 0,
+    totalOfficers: stats.totalOfficers ?? 0,
+    totalDepartments: stats.totalDepartments ?? 0
+  };
 }
 
 /**
- * Lodges an emergency complaint.
+ * Lodges an emergency complaint into Firestore `complaints` via POST /api/emergencies.
+ * Throws on failure so the UI displays a real error with retry.
  */
 export async function createEmergency(emergencyData, photoFile) {
-  try {
-    const headers = await getAuthHeader();
-    let photoBase64 = null;
-    if (photoFile) {
-      photoBase64 = await fileToBase64(photoFile);
-    }
-    
-    const response = await fetch(`${API_BASE_URL}/emergencies`, {
-      method: 'POST',
-      headers: {
-        ...headers,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        ...emergencyData,
-        photo: photoBase64
-      })
-    });
-    if (!response.ok) throw new Error("Failed to create emergency");
-    return await response.json();
-  } catch (error) {
-    console.error("Failed to lodge emergency via API:", error);
-    return emergencyData;
+  const headers = await getAuthHeader();
+  let photoBase64 = null;
+  if (photoFile) {
+    photoBase64 = await fileToBase64(photoFile);
   }
+
+  const response = await fetch(`${API_BASE_URL}/emergencies`, {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      ...emergencyData,
+      photo: photoBase64
+    })
+  });
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => ({}));
+    throw new Error(errBody.error || `Failed to submit emergency complaint (HTTP ${response.status})`);
+  }
+  const result = await response.json();
+  clearQueryCache();
+  return result;
 }
 
 /**

@@ -89,31 +89,45 @@ export const getWorkerDashboard = async (req, res) => {
  */
 export const getOfficerDashboard = async (req, res) => {
   try {
-    const snap = await db.collection('complaints').get();
+    const [snap, userSnap] = await Promise.all([
+      db.collection('complaints').get(),
+      db.collection('users').get()
+    ]);
     const list = [];
     snap.forEach(doc => list.push(doc.data()));
-    
-    const officerList = req.user.ulbName ? list.filter(c => c.ulbName === req.user.ulbName) : list;
-    
+
+    const officerDept = (req.user.department || '').toLowerCase().replace(/\s*department\s*$/i, '').trim();
+    const officerList = officerDept
+      ? list.filter(c => (c.departmentName || c.department || '').toLowerCase().includes(officerDept))
+      : (req.user.ulbName ? list.filter(c => (c.ulbName || c.ulb || '') === req.user.ulbName) : list);
+
     const total = officerList.length;
     const resolved = officerList.filter(c => c.status === 'Resolved' || c.status === 'Closed').length;
     const emergencyCases = officerList.filter(c => c.isEmergency).length;
-    
+
     const now = new Date();
     const slaBreaches = officerList.filter(c => {
       if (c.status === 'Resolved' || c.status === 'Closed') return false;
       if (c.status === 'SLA_Delayed' || c.status === 'SLA Delayed') return true;
       return c.slaDeadline && new Date(c.slaDeadline) < now;
     }).length;
-    
+
+    let activeWorkersCount = 0;
+    userSnap.forEach(doc => {
+      const u = doc.data();
+      if (u.role === 'Worker' && (u.status || 'Active') === 'Active') activeWorkersCount++;
+    });
+
+    const avgCompletionRate = total > 0 ? `${Math.round((resolved / total) * 100)}%` : '0%';
+
     res.status(200).json({
       total,
       resolved,
       slaBreaches,
       emergencyCases,
       workerPerformance: {
-        activeWorkersCount: 5,
-        avgCompletionRate: '88%'
+        activeWorkersCount,
+        avgCompletionRate
       }
     });
   } catch (error) {
@@ -126,38 +140,42 @@ export const getOfficerDashboard = async (req, res) => {
  */
 export const getAdminDashboard = async (req, res) => {
   try {
-    const compSnap = await db.collection('complaints').get();
+    const [compSnap, userSnap, deptSnap] = await Promise.all([
+      db.collection('complaints').get(),
+      db.collection('users').get(),
+      db.collection('departments').get()
+    ]);
     const complaints = [];
     compSnap.forEach(doc => complaints.push(doc.data()));
-    
-    const userSnap = await db.collection('users').get();
+
     const users = [];
     userSnap.forEach(doc => users.push(doc.data()));
-    
+
     const totalUsers = users.length;
     const totalWorkers = users.filter(u => u.role === 'Worker').length;
     const totalOfficers = users.filter(u => u.role === 'Department Officer' || u.role === 'Officer').length;
-    
+
     const totalComplaints = complaints.length;
     const resolved = complaints.filter(c => c.status === 'Resolved' || c.status === 'Closed').length;
-    const resolutionRate = totalComplaints > 0 ? ((resolved / totalComplaints) * 100).toFixed(1) + '%' : '100%';
-    
+    const resolutionRate = totalComplaints > 0 ? ((resolved / totalComplaints) * 100).toFixed(1) + '%' : '0%';
+
     const wardAnalytics = {};
-    complaints.forEach(c => {
-      const w = c.wardNumber || c.ward || 'General';
-      wardAnalytics[w] = (wardAnalytics[w] || 0) + 1;
-    });
-    
     const deptPerformance = {};
+    const uniqueDepts = new Set();
     complaints.forEach(c => {
-      const dept = c.departmentName || c.department || 'Other';
+      const w = c.wardNumber || c.ward || 'Unspecified';
+      wardAnalytics[w] = (wardAnalytics[w] || 0) + 1;
+      const dept = c.departmentName || c.department || 'Unassigned';
       deptPerformance[dept] = (deptPerformance[dept] || 0) + 1;
+      if (dept !== 'Unassigned') uniqueDepts.add(dept);
     });
-    
+
+    const totalDepartments = deptSnap.size > 0 ? deptSnap.size : uniqueDepts.size;
+
     res.status(200).json({
       totalUsers,
       totalComplaints,
-      totalDepartments: 5,
+      totalDepartments,
       totalWorkers,
       totalOfficers,
       resolutionRate,

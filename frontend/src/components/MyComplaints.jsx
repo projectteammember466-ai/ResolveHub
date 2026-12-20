@@ -4,60 +4,69 @@ import { getMyComplaints, getComplaints, submitFeedback, reopenComplaint } from 
 export default function MyComplaints({ authenticatedUser, setActivePage }) {
   const [complaints, setComplaints] = useState([]);
 
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
+
   useEffect(() => {
     let active = true;
     const fetchComplaints = async () => {
+      setIsLoading(true);
+      setLoadError('');
       try {
         let data = [];
         if (authenticatedUser) {
-          if (authenticatedUser.role === 'Citizen' || !authenticatedUser.role) {
-            // Use the dedicated /my endpoint for citizens
-            data = await getMyComplaints();
+          const role = (authenticatedUser.role || 'Citizen').toUpperCase();
+          if (role === 'CITIZEN') {
+            data = await getMyComplaints(reloadTick > 0);
           } else {
-            // Officers/Workers/Admin use filtered getComplaints
             let filters = {};
-            if (authenticatedUser.role === 'Worker') {
-              filters.assignedWorker = authenticatedUser.fullName || authenticatedUser.name;
-            } else if (authenticatedUser.role === 'Department Officer') {
-              if (authenticatedUser.department) {
-                filters.department = authenticatedUser.department;
-              }
+            if (role === 'DEPARTMENT OFFICER' && authenticatedUser.department) {
+              filters.department = authenticatedUser.department;
             }
-            data = await getComplaints(filters);
+            data = await getComplaints(filters, reloadTick > 0);
           }
         }
         if (!active) return;
-        
-        const mapped = data.map(c => ({
-          id: c.complaintId || c.id,
+
+        const mapped = (Array.isArray(data) ? data : []).map(c => ({
+          id: c.complaintId || c.id || '—',
           category: c.category || 'Other',
           subcategory: c.subcategory || c.subCategory || '',
-          title: c.title || '',
+          title: c.title || c.category || 'Civic Issue',
           description: c.description || '',
           status: c.status || 'Submitted',
-          priority: c.priority || 'Medium',
+          priority: c.priority || 'Normal',
+          isEmergency: !!c.isEmergency,
+          createdAt: c.createdAt || c.timestamp || '',
           date: c.createdAt ? new Date(c.createdAt).toISOString().split('T')[0] : '—',
-          dept: c.departmentName || c.department || 'General Administration',
-          worker: c.assignedWorker ? c.assignedWorker.name : 'Queue Assignment Pending',
-          workerStatus: c.status === 'Resolved' || c.status === 'Closed' ? 'Work completed. Proof submitted.' : 'Work in progress.',
-          slaRemaining: c.status === 'Resolved' || c.status === 'Closed' ? 'Completed within SLA' : (c.slaHours ? `${c.slaHours} Hours` : '24 Hours'),
+          dept: c.departmentName || c.department || 'Unassigned',
+          worker: c.assignedWorker?.name || 'Unassigned',
+          workerStatus: c.status === 'Resolved' || c.status === 'Closed' ? 'Work completed.' : 'Pending / in progress.',
+          slaRemaining: c.status === 'Resolved' || c.status === 'Closed' ? 'Completed' : (c.slaHours ? `${c.slaHours} Hours` : '—'),
           beforePhoto: c.beforeProof || c.photo || '',
           afterPhoto: c.afterProof || '',
           remarks: c.remarks || c.officerRemarks || 'No officer comments logged.',
-          timeline: c.timeline || [
-            { stage: 'Submitted', date: c.createdAt ? new Date(c.createdAt).toLocaleString() : new Date().toLocaleString(), done: true }
+          timeline: Array.isArray(c.timeline) ? c.timeline : [
+            { stage: c.status || 'Submitted', date: c.createdAt ? new Date(c.createdAt).toLocaleString() : '—', done: true }
           ],
           feedback: c.rating ? { rating: c.rating, comment: c.feedback || '' } : null
         }));
-        
+
+        mapped.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
         setComplaints(mapped);
       } catch (err) {
+        if (!active) return;
         console.error("Failed to load user complaints:", err);
+        setComplaints([]);
+        setLoadError(err.message || 'Failed to load complaints.');
+      } finally {
+        if (active) setIsLoading(false);
       }
     };
     fetchComplaints();
     return () => { active = false; };
-  }, [authenticatedUser]);
+  }, [authenticatedUser, reloadTick]);
 
   const saveComplaints = (newComplaints) => {
     setComplaints(newComplaints);
@@ -144,14 +153,22 @@ export default function MyComplaints({ authenticatedUser, setActivePage }) {
     }
   };
 
-  // Filter logic based on Search and Tabs
+  const STATUS_TABS = ['All', 'Submitted', 'Assigned', 'InProgress', 'Resolved', 'Closed', 'Reopened', 'SLA_Delayed'];
+  const statusCounts = complaints.reduce((acc, c) => {
+    const key = c.status || 'Submitted';
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+
+  // Filter logic based on Search and real Status tabs
   const filteredComplaints = complaints.filter(c => {
-    const matchesSearch = c.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          c.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          c.title.toLowerCase().includes(searchTerm.toLowerCase());
-    
+    const q = searchTerm.toLowerCase();
+    const matchesSearch = (c.id || '').toLowerCase().includes(q) ||
+                          (c.category || '').toLowerCase().includes(q) ||
+                          (c.title || '').toLowerCase().includes(q);
+
     if (activeFilterTab === 'All') return matchesSearch;
-    return matchesSearch && c.status.toLowerCase() === activeFilterTab.toLowerCase();
+    return matchesSearch && (c.status || '').toLowerCase() === activeFilterTab.toLowerCase();
   });
 
   return (
@@ -185,12 +202,30 @@ export default function MyComplaints({ authenticatedUser, setActivePage }) {
           </p>
         </div>
 
+        {/* Summary Counts */}
+        <div className="row g-2 mb-3">
+          <div className="col-6 col-md-2">
+            <div className="card border-0 rounded-4 shadow-sm p-3 bg-white text-center">
+              <div className="text-muted small" style={{ fontSize: '0.7rem' }}>Total</div>
+              <div className="fw-extrabold text-secondary fs-4" data-testid="my-complaints-total">{complaints.length}</div>
+            </div>
+          </div>
+          {['Submitted', 'Assigned', 'InProgress', 'Resolved', 'Reopened'].map(st => (
+            <div key={st} className="col-6 col-md-2">
+              <div className="card border-0 rounded-4 shadow-sm p-3 bg-white text-center">
+                <div className="text-muted small" style={{ fontSize: '0.7rem' }}>{st}</div>
+                <div className="fw-extrabold text-secondary fs-4">{statusCounts[st] || 0}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+
         {/* Search and Filters Hub */}
         <div className="card border-0 rounded-4 shadow-sm p-3 mb-4 bg-white">
           <div className="d-flex flex-column flex-md-row justify-content-between align-items-center gap-3">
             
             {/* Search Input */}
-            <div className="position-relative w-100" style={{ maxWidth: '400px' }}>
+            <div className="position-relative w-100" style={{ maxWidth: '360px' }}>
               <i className="bi bi-search position-absolute top-50 start-0 translate-middle-y ms-3 text-muted"></i>
               <input 
                 type="text"
@@ -204,22 +239,48 @@ export default function MyComplaints({ authenticatedUser, setActivePage }) {
 
             {/* Filter Tabs */}
             <div className="d-flex bg-light p-1 rounded-pill border overflow-x-auto text-nowrap w-100 w-md-auto justify-content-start justify-content-md-center">
-              {['All', 'Pending', 'Assigned', 'Resolved'].map(tab => (
+              {STATUS_TABS.map(tab => (
                 <button
                   key={tab}
                   onClick={() => setActiveFilterTab(tab)}
-                  className={`btn btn-sm rounded-pill px-3.5 py-1.5 fw-bold border-0 ${activeFilterTab === tab ? 'bg-success text-white shadow-sm' : 'text-muted bg-transparent'}`}
-                  style={{ fontSize: '0.76rem', minHeight: '36px' }}
+                  className={`btn btn-sm rounded-pill px-3 py-1.5 fw-bold border-0 ${activeFilterTab === tab ? 'bg-success text-white shadow-sm' : 'text-muted bg-transparent'}`}
+                  style={{ fontSize: '0.72rem', minHeight: '34px' }}
                 >
-                  {tab}
+                  {tab} {tab === 'All' ? `(${complaints.length})` : `(${statusCounts[tab] || 0})`}
                 </button>
               ))}
             </div>
 
+            <button
+              type="button"
+              onClick={() => setReloadTick(t => t + 1)}
+              disabled={isLoading}
+              className="btn btn-sm btn-outline-success rounded-pill px-3 py-1.5 fw-bold flex-shrink-0"
+            >
+              <i className="bi bi-arrow-clockwise me-1"></i>Refresh
+            </button>
+
           </div>
         </div>
 
+        {isLoading && (
+          <div className="card border-0 rounded-4 shadow-sm p-5 bg-white text-center text-muted">
+            <span className="spinner-border spinner-border-sm me-2 text-success" role="status"></span>
+            Loading your complaints...
+          </div>
+        )}
+
+        {!isLoading && loadError && (
+          <div className="alert alert-danger border-0 rounded-4 shadow-sm p-4 d-flex justify-content-between align-items-center gap-3" role="alert">
+            <span><i className="bi bi-exclamation-triangle-fill me-2"></i>{loadError}</span>
+            <button type="button" className="btn btn-sm btn-outline-danger rounded-pill px-3 fw-bold" onClick={() => setReloadTick(t => t + 1)}>
+              Retry
+            </button>
+          </div>
+        )}
+
         {/* Complaints Table Grid */}
+        {!isLoading && !loadError && (
         <div className="card border-0 rounded-4 shadow-sm bg-white overflow-hidden">
           <div className="table-responsive">
             <table className="table table-hover align-middle border-0 mb-0">
@@ -338,7 +399,9 @@ export default function MyComplaints({ authenticatedUser, setActivePage }) {
                   <tr>
                     <td colSpan="7" className="text-center py-5 text-muted small">
                       <i className="bi bi-folder2-open display-6 text-muted opacity-50 d-block mb-2"></i>
-                      No grievances matched the active filters.
+                      {complaints.length === 0
+                        ? 'You have not submitted any complaints yet.'
+                        : 'No complaints matched the active filters.'}
                     </td>
                   </tr>
                 )}
@@ -346,6 +409,7 @@ export default function MyComplaints({ authenticatedUser, setActivePage }) {
             </table>
           </div>
         </div>
+        )}
 
       </div>
 

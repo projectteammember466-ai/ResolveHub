@@ -77,12 +77,14 @@ export const authMiddleware = async (req, res, next) => {
             'Anonymous User';
 
           req.user.district = userData.district || '';
+          req.user.department = userData.department || '';
           req.user.ulbName =
             userData.ulbName ||
             userData.ulb ||
             '';
 
           req.user.ward =
+            userData.wardNumber ||
             userData.ward ||
             '';
         } else {
