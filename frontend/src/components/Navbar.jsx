@@ -29,9 +29,20 @@ export default function Navbar({ activePage, setActivePage, setSelectedReportTab
     };
   }, []);
 
+  const isCitizen = Boolean(
+    authenticatedUser &&
+    authenticatedUser.portal !== 'admin' &&
+    authenticatedUser.portal !== 'department' &&
+    !(authenticatedUser.role || '').toLowerCase().includes('admin') &&
+    !(authenticatedUser.role || '').toLowerCase().includes('officer') &&
+    !(authenticatedUser.role || '').toLowerCase().includes('worker') &&
+    !(authenticatedUser.role || '').toLowerCase().includes('field')
+  );
+
   const menuItems = [
     { name: 'Home', icon: 'bi-house-door-fill' },
     { name: 'Complaint', icon: 'bi-pencil-square' },
+    ...(isCitizen ? [{ name: 'My Complaints', icon: 'bi-file-earmark-text-fill', page: 'Complaints' }] : []),
     { name: 'Track Complaint', icon: 'bi-geo-alt-fill' },
     { name: 'Reports', icon: 'bi-bar-chart-line-fill' },
     { name: 'Helpdesk', icon: 'bi-headset' },
@@ -289,9 +300,10 @@ export default function Navbar({ activePage, setActivePage, setSelectedReportTab
                 <ul className="navbar-nav d-flex flex-column flex-lg-row align-items-stretch align-items-lg-center flex-nowrap m-0 p-0 gap-1 gap-lg-1 w-100 list-unstyled">
                   {menuItems.map((item) => {
                     const itemName = typeof item === 'string' ? item : item.name;
+                    const targetPage = typeof item === 'object' && item.page ? item.page : itemName;
                     const itemIcon = typeof item === 'string' ? null : item.icon;
                     const isEmergency = item.isEmergency;
-                    const isActive = activePage === itemName;
+                    const isActive = activePage === targetPage;
 
                     if (itemName === 'Reports') {
                       return (
@@ -364,7 +376,7 @@ export default function Navbar({ activePage, setActivePage, setSelectedReportTab
                           style={{ cursor: 'pointer' }}
                           onClick={(e) => {
                             e.preventDefault();
-                            setActivePage(itemName);
+                            setActivePage(targetPage);
                             setMobileMenuOpen(false);
                             setProfileDropdownOpen(false);
                           }}

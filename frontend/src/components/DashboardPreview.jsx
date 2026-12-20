@@ -41,70 +41,72 @@ export default function DashboardPreview({ authenticatedUser, setAuthenticatedUs
     setActiveMenuTab('overview');
   }, [authenticatedUser]);
 
-  // Live synchronization of complaints from Firestore
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
+
+  // Live synchronization of complaints from Firestore (no mock fallback)
   useEffect(() => {
     let active = true;
     const fetchLiveStatsAndComplaints = async () => {
+      setIsLoading(true);
+      setLoadError('');
       try {
         const { getComplaints } = await import('../firestoreService');
         let filters = {};
         if (activeRole === 'citizen' && authenticatedUser) {
           filters.citizenId = authenticatedUser.uid || authenticatedUser.email;
-        } else if (activeRole === 'worker' && authenticatedUser) {
-          filters.assignedWorker = authenticatedUser.fullName || authenticatedUser.name;
-        } else if (activeRole === 'dept_officer' && authenticatedUser) {
-          if (authenticatedUser.department) {
-            filters.department = authenticatedUser.department;
-          }
+        } else if (activeRole === 'dept_officer' && authenticatedUser && authenticatedUser.department) {
+          filters.department = authenticatedUser.department;
         }
-        
-        const complaints = await getComplaints(filters);
+
+        const complaints = await getComplaints(filters, reloadTick > 0);
         if (!active) return;
-        
-        if (complaints && complaints.length > 0) {
-          const mapped = complaints.map(c => ({
-            id: c.id || c.complaintId,
-            category: c.category || 'Other',
-            ward: c.ward || 'Ward No. 12',
-            dept: c.department || 'General Administration',
-            status: c.status || 'Submitted',
-            date: c.createdAt ? new Date(c.createdAt).toISOString().split('T')[0] : (c.timestamp ? new Date(c.timestamp).toISOString().split('T')[0] : '2026-05-28'),
-            priority: c.priority || 'Medium',
-            worker: c.assignedWorker ? c.assignedWorker.name : 'Queue Assignment Pending',
-            citizen: c.citizenName || 'Ram Prasad',
-            remarks: c.remarks || c.officerRemarks || 'No remarks logged yet.',
-            beforeImg: c.beforeProof || c.photo || '',
-            afterImg: c.afterProof || '',
-            slaRemaining: c.status === 'Resolved' || c.status === 'Closed' ? 'Completed within SLA' : 'Active Compliance',
-            feedbackPending: c.status === 'Resolved' && !c.rating,
-            isEmergency: c.priority === 'Critical' || c.isEmergency || false,
-            rating: c.rating || 0,
-            dateAdded: c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'May 28, 2026'
-          }));
-          setComplaintsData(mapped);
-        }
+
+        const mapped = (Array.isArray(complaints) ? complaints : []).map(c => ({
+          id: c.complaintId || c.id || '—',
+          citizenId: c.citizenId || c.userId || '',
+          category: c.category || 'Other',
+          title: c.title || '',
+          ward: c.wardNumber || c.ward || '—',
+          ulb: c.ulbName || c.ulb || '—',
+          dept: c.departmentName || c.department || 'Unassigned',
+          status: c.status || 'Submitted',
+          date: c.createdAt ? new Date(c.createdAt).toISOString().split('T')[0] : (c.timestamp ? new Date(c.timestamp).toISOString().split('T')[0] : '—'),
+          priority: c.priority || 'Normal',
+          worker: c.assignedWorker?.name || 'Unassigned',
+          assignedWorkerId: c.assignedWorkerId || '',
+          citizen: c.citizenName || c.citizenEmail || '—',
+          remarks: c.remarks || c.officerRemarks || 'No remarks logged yet.',
+          beforeImg: c.beforeProof || c.photo || '',
+          afterImg: c.afterProof || '',
+          slaRemaining: c.status === 'Resolved' || c.status === 'Closed' ? 'Completed within SLA' : (c.slaHours ? `${c.slaHours}h SLA` : 'Active'),
+          feedbackPending: c.status === 'Resolved' && !c.rating,
+          isEmergency: c.priority === 'Critical' || !!c.isEmergency,
+          rating: c.rating || 0,
+          dateAdded: c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'
+        }));
+        setComplaintsData(mapped);
       } catch (err) {
+        if (!active) return;
         console.error("Failed to load live Firestore complaints for dashboard:", err);
+        setComplaintsData([]);
+        setLoadError(err.message || 'Failed to load complaints from server.');
+      } finally {
+        if (active) setIsLoading(false);
       }
     };
     fetchLiveStatsAndComplaints();
     return () => { active = false; };
-  }, [authenticatedUser, activeRole, activeMenuTab]);
+  }, [authenticatedUser, activeRole, activeMenuTab, reloadTick]);
 
   const triggerToast = (msg) => {
     setSuccessToast(msg);
     setTimeout(() => setSuccessToast(null), 3500);
   };
 
-  // Mock Database
-  const [complaintsData, setComplaintsData] = useState([
-    { id: 'RJC-2026-9921', category: 'Garbage Collection', ward: 'Ward No. 12', dept: 'Sanitation Department', status: 'Proof Uploaded', date: '2026-05-26', priority: 'High', worker: 'Mohan Lal', citizen: 'Ram Prasad', remarks: 'Waste cleared completely, bleach powder applied.', beforeImg: '🗑️ Trash Overflow', afterImg: '✨ Clean Pavement', slaRemaining: '6 Hours', feedbackPending: true, isEmergency: false, rating: 5, dateAdded: 'May 26, 2026' },
-    { id: 'RJC-2026-9812', category: 'Water Supply', ward: 'Ward No. 24', dept: 'Water Supply Department', status: 'Work Started', date: '2026-05-24', priority: 'High', worker: 'Sohan Lal', citizen: 'Ram Prasad', remarks: 'Pipeline repair in progress', beforeImg: '💧 Muddy Water', afterImg: '', slaRemaining: '14 Hours', feedbackPending: false, isEmergency: true, rating: 0, dateAdded: 'May 24, 2026' },
-    { id: 'RJC-2026-9704', category: 'Street Light Issue', ward: 'Ward No. 12', dept: 'Electrical Department', status: 'Assigned', date: '2026-05-22', priority: 'Medium', worker: 'Ramesh Meena', citizen: 'Ram Prasad', remarks: 'Pending dispatch', beforeImg: '⚡ Sparking Wire', afterImg: '', slaRemaining: '22 Hours', feedbackPending: false, isEmergency: true, rating: 0, dateAdded: 'May 22, 2026' },
-    { id: 'RJC-2026-9502', category: 'Potholes', ward: 'Ward No. 36', dept: 'Public Works Department', status: 'Resolved', date: '2026-05-18', priority: 'High', worker: 'Karan Singh', citizen: 'Ram Prasad', remarks: 'Asphalt cold mix patched', beforeImg: '🕳️ Broken Pothole', afterImg: '🛣️ Smooth Road', slaRemaining: 'Met SLA', feedbackPending: false, isEmergency: false, rating: 4, dateAdded: 'May 18, 2026' },
-    { id: 'RJC-2026-9411', category: 'Drainage Blockage', ward: 'Ward No. 24', dept: 'Sewerage Department', status: 'Reopened', date: '2026-05-15', priority: 'High', worker: 'Mohan Lal', citizen: 'Ram Prasad', remarks: 'Water still logging back in lane.', beforeImg: '🌊 Flooded street', afterImg: '', slaRemaining: '1 Hour', feedbackPending: true, isEmergency: false, rating: 2, dateAdded: 'May 15, 2026' },
-    { id: 'RJC-2026-9322', category: 'Garbage Collection', ward: 'Ward No. 12', dept: 'Sanitation Department', status: 'SLA Delayed', date: '2026-05-10', priority: 'Medium', worker: 'Ramesh Meena', citizen: 'Ram Prasad', remarks: 'Worker delayed due to heatwave guidelines.', beforeImg: '🗑️ Trash heaps', afterImg: '', slaRemaining: 'Overdue 12h', feedbackPending: false, isEmergency: false, rating: 0, dateAdded: 'May 10, 2026' }
-  ]);
+  // Real complaints state populated strictly from Firestore
+  const [complaintsData, setComplaintsData] = useState([]);
 
   // Citizen interactive submissions list using Firestore service
   const handleAddComplaint = async (e) => {
@@ -226,12 +228,14 @@ export default function DashboardPreview({ authenticatedUser, setAuthenticatedUs
     }
   };
 
-  // Filtered Complaint Calculations
+  // Filtered Complaint Calculations (backend already enforces role scoping)
   const getFilteredComplaints = () => {
     return complaintsData.filter(c => {
-      // Role specifics first
-      if (activeRole === 'citizen' && c.citizen !== (authenticatedUser?.name || 'Ram Prasad')) return false;
-      if (activeRole === 'worker' && c.worker !== 'Mohan Lal') return false;
+      // Citizen safety check by UID/email (no hardcoded fallback name)
+      if (activeRole === 'citizen' && authenticatedUser) {
+        const myId = authenticatedUser.uid || authenticatedUser.email;
+        if (c.citizenId && c.citizenId !== myId) return false;
+      }
 
       // Global Filters
       if (filterWard !== 'all' && c.ward !== filterWard) return false;
@@ -526,6 +530,14 @@ export default function DashboardPreview({ authenticatedUser, setAuthenticatedUs
 
             <div className="d-flex align-items-center gap-2">
               <button
+                onClick={() => setReloadTick(t => t + 1)}
+                disabled={isLoading}
+                className="btn btn-outline-secondary btn-sm rounded-pill px-3 py-1.5 fw-bold d-flex align-items-center gap-1.5"
+                style={{ fontSize: '0.74rem' }}
+              >
+                <i className="bi bi-arrow-clockwise"></i> <span className="d-none d-sm-inline">Refresh</span>
+              </button>
+              <button
                 onClick={handleExportExcel}
                 className="btn btn-outline-success btn-sm rounded-pill px-3 py-1.5 fw-bold d-flex align-items-center gap-1.5"
                 style={{ fontSize: '0.74rem' }}
@@ -542,6 +554,22 @@ export default function DashboardPreview({ authenticatedUser, setAuthenticatedUs
             </div>
           </div>
         </header>
+
+        {isLoading && (
+          <div className="card border-0 rounded-4 shadow-sm p-4 bg-white text-center text-muted small">
+            <span className="spinner-border spinner-border-sm me-2 text-success" role="status"></span>
+            Loading live complaints from Firebase...
+          </div>
+        )}
+
+        {!isLoading && loadError && (
+          <div className="alert alert-danger border-0 rounded-4 shadow-sm d-flex justify-content-between align-items-center gap-2" role="alert">
+            <span className="small"><i className="bi bi-exclamation-triangle-fill me-2"></i>{loadError}</span>
+            <button type="button" className="btn btn-sm btn-outline-danger rounded-pill px-3 fw-bold" onClick={() => setReloadTick(t => t + 1)}>
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* Global Filters Panel */}
         <section className="card border-0 rounded-4 shadow-sm p-3 p-sm-3.5 bg-white text-start">
@@ -899,7 +927,7 @@ export default function DashboardPreview({ authenticatedUser, setAuthenticatedUs
         {activeMenuTab === 'track' && (
           <div className="card border-0 rounded-4 shadow-sm p-4 bg-white text-start animate-fade-in" style={{ maxWidth: '780px' }}>
             <h5 className="fw-extrabold text-secondary border-bottom pb-2 mb-2">📍 Live GIS Tracker Console</h5>
-            <span className="text-muted d-block small mb-3">Input your grievance ID key (e.g. `RJC-2026-9921`) to retrieve real-time visual progress.</span>
+            <span className="text-muted d-block small mb-3">Input your grievance ID to retrieve real-time progress.</span>
             <div className="p-4 bg-light rounded-4 text-center border">
               <i className="bi bi-geo-alt-fill text-success fs-2 d-block mb-2"></i>
               <strong className="text-secondary d-block">Jaipur Municipal GIS Link Active</strong>
@@ -949,19 +977,9 @@ export default function DashboardPreview({ authenticatedUser, setAuthenticatedUs
           <div className="card border-0 rounded-4 shadow-sm p-4 bg-white text-start animate-fade-in" style={{ maxWidth: '780px' }}>
             <h5 className="fw-extrabold text-secondary border-bottom pb-2 mb-3.5">🔔 System Alert Logs</h5>
             <div className="d-flex flex-column gap-2.5">
-              {[
-                { title: 'Task Dispatched', msg: 'Grievance ticket RJC-2026-9921 successfully routed to executive Mohan Lal.', date: 'May 26, 2026' },
-                { title: 'SLA Warning Alert', msg: 'Grievance ticket RJC-2026-9322 has reached 90% SLA countdown threshold.', date: 'May 22, 2026' },
-                { title: 'System Node Synced', msg: 'Secure Firebase authentication portal synced successfully.', date: 'May 18, 2026' }
-              ].map((n, idx) => (
-                <div key={idx} className="p-3 border rounded-3 bg-light hover-light">
-                  <div className="d-flex justify-content-between align-items-center mb-1">
-                    <strong className="text-secondary small">{n.title}</strong>
-                    <span className="text-muted font-monospace" style={{ fontSize: '0.62rem' }}>{n.date}</span>
-                  </div>
-                  <span className="text-muted d-block text-xxs" style={{ fontSize: '0.72rem' }}>{n.msg}</span>
-                </div>
-              ))}
+              <div className="p-4 border rounded-3 bg-light text-center text-muted small">
+                No system alert logs yet.
+              </div>
             </div>
           </div>
         )}
@@ -1001,18 +1019,11 @@ export default function DashboardPreview({ authenticatedUser, setAuthenticatedUs
                   </tr>
                 </thead>
                 <tbody>
-                  {[
-                    { name: 'Shri Ram Prasad', level: 'Citizen Portal', status: 'Verified', email: 'ram.prasad@citizen.in' },
-                    { name: 'Ananya Sen', level: 'Nodal Officer', status: 'Active Duty', email: 'ananya.sen@rajasthan.gov.in' },
-                    { name: 'Mohan Lal', level: 'Field Executive', status: 'On Shift', email: 'mohan.lal@field.in' }
-                  ].map((u, idx) => (
-                    <tr key={idx}>
-                      <td className="fw-bold text-secondary">{u.name}</td>
-                      <td><span className="badge bg-light text-secondary border">{u.level}</span></td>
-                      <td><span className="badge bg-success-soft text-success rounded-pill px-2.5 py-1">{u.status}</span></td>
-                      <td className="text-muted font-monospace small">{u.email}</td>
-                    </tr>
-                  ))}
+                  <tr>
+                    <td colSpan="4" className="text-center text-muted small py-4">
+                      Live directory synced via backend API. No sample entries shown.
+                    </td>
+                  </tr>
                 </tbody>
               </table>
             </div>

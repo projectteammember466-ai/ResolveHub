@@ -1,33 +1,53 @@
 import React, { useState, useEffect } from 'react';
 import { isFirebaseConfigured, auth as firebaseAuth } from '../firebase';
-import { createEmergency, updateEmergencyStatus } from '../firestoreService';
+import { createEmergency, updateEmergencyStatus, warmUpBackend } from '../firestoreService';
 
-export default function EmergencyHelp() {
-  // Authentication check for auto-filling reporter details
-  const [currentUser, setCurrentUser] = useState(null);
+export default function EmergencyHelp({ authenticatedUser, setActivePage }) {
+  // Authentication check for auto-filling reporter details & warm up backend
+  const [currentUser, setCurrentUser] = useState(authenticatedUser || null);
+  const [submitError, setSubmitError] = useState('');
 
   useEffect(() => {
+    warmUpBackend();
+  }, []);
+
+  useEffect(() => {
+    if (authenticatedUser) {
+      setCurrentUser({
+        uid: authenticatedUser.uid,
+        name: authenticatedUser.fullName || authenticatedUser.name || authenticatedUser.email?.split('@')[0] || 'Citizen',
+        email: authenticatedUser.email || '',
+        phone: authenticatedUser.phone || authenticatedUser.phoneNumber || '',
+        role: authenticatedUser.role || 'Citizen'
+      });
+      setReporterName(authenticatedUser.fullName || authenticatedUser.name || '');
+      setReporterEmail(authenticatedUser.email || '');
+      setReporterPhone((authenticatedUser.phone || authenticatedUser.phoneNumber || '').replace(/\D/g, '').slice(-10));
+      setOtpVerified(true);
+      return;
+    }
     if (isFirebaseConfigured && firebaseAuth) {
       const unsubscribe = firebaseAuth.onAuthStateChanged((user) => {
         if (user) {
-          const mPhone = '98290' + Math.floor(10000 + Math.random() * 90000);
           const mName = user.displayName || user.email.split('@')[0];
           setCurrentUser({
             uid: user.uid,
             name: mName,
             email: user.email,
-            phone: mPhone, // Mock phone for demonstration
-            role: user.email.endsWith('.gov.in') ? 'Official Grievance Desk' : 'Verified Citizen'
+            phone: user.phoneNumber || '',
+            role: 'Citizen'
           });
           setReporterName(mName);
-          setReporterPhone(mPhone);
+          setReporterEmail(user.email || '');
+          if (user.phoneNumber) setReporterPhone(user.phoneNumber.replace(/\D/g, '').slice(-10));
+          setOtpVerified(true);
         } else {
           setCurrentUser(null);
         }
       });
       return () => unsubscribe();
     }
-  }, []);
+  }, [authenticatedUser]);
 
   // Form Fields
   const [selectedCategory, setSelectedCategory] = useState(''); // 'road' | 'electricity' | 'drainage' | 'water' | 'health' | 'animal' | 'safety'
@@ -231,71 +251,75 @@ export default function EmergencyHelp() {
 
   // Submit Emergency handler
   const handleEmergencySubmit = async (e) => {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
+    if (isSubmitting) return;
+    setSubmitError('');
+
     if (!confirmEmergency) {
-      alert("You must verify and check the emergency confirmation box.");
+      setSubmitError('You must verify and check the emergency confirmation box.');
       return;
     }
-    if (!otpVerified) {
-      alert("Please verify your mobile number using OTP before submitting the emergency.");
+    if (!currentUser) {
+      setSubmitError('Please sign in first to submit an emergency complaint so it can be tracked in My Complaints.');
+      return;
+    }
+    if (!selectedCategory) {
+      setSubmitError('Please select an emergency category.');
       return;
     }
 
     setIsSubmitting(true);
-    const districtKey = 'JOD';
-    const ulbKey = 'NNJ';
-    const generatedId = `EMG-${districtKey}-${ulbKey}-2026-${Math.floor(1000 + Math.random() * 9000)}`;
     const metrics = getEmergencyPriority(selectedSubtype);
-
     const emergencyData = {
-      emergencyId: generatedId,
       category: selectedCategory,
       subtype: selectedSubtype,
       gps: gpsCoords,
       landmark: landmark,
       description: description,
+      district: authenticatedUser?.district || 'Jaipur',
+      ulbName: authenticatedUser?.ulbName || authenticatedUser?.ulb || '',
+      wardNumber: authenticatedUser?.wardNumber || authenticatedUser?.ward || '',
       priority: metrics.priority,
       sla: metrics.sla,
-      department: metrics.dept,
-      status: 'Assigned',
-      timestamp: new Date().toLocaleTimeString(),
-      date: new Date().toLocaleDateString(),
       trustScore: citizenTrustScore,
-      reporter: currentUser ? {
+      reporter: {
         uid: currentUser.uid,
-        name: currentUser.name,
-        phone: currentUser.phone,
-        email: currentUser.email,
+        name: reporterName || currentUser.name,
+        phone: reporterPhone || currentUser.phone,
+        email: reporterEmail || currentUser.email,
         role: currentUser.role
-      } : {
-        name: reporterName || 'Guest Citizen',
-        phone: reporterPhone,
-        email: reporterEmail || 'N/A',
-        role: 'Unverified Guest'
       }
     };
 
-    // Firebase database writer
     try {
-      await createEmergency(emergencyData, photoFile);
-    } catch (err) {
-      console.error("Firestore Emergency sync failed:", err);
-    }
-
-    setTimeout(() => {
-      setActiveAlert(emergencyData);
-      setSlaCountdown(metrics.timeSec);
-      setOfficerStatus('Assigned');
+      const saved = await createEmergency(emergencyData, photoFile);
+      const savedId = saved.complaintId || saved.id || saved.emergencyId;
+      const savedDept = saved.departmentName || saved.department || metrics.dept;
+      const alertObj = {
+        ...emergencyData,
+        ...saved,
+        emergencyId: savedId,
+        complaintId: savedId,
+        department: savedDept,
+        timestamp: new Date(saved.createdAt || Date.now()).toLocaleTimeString(),
+        date: new Date(saved.createdAt || Date.now()).toLocaleDateString()
+      };
+      setActiveAlert(alertObj);
+      setSlaCountdown(saved.slaHours ? saved.slaHours * 3600 : metrics.timeSec);
+      setOfficerStatus(saved.status || 'Submitted');
       setShowInvalidForm(false);
       setSimulationLogs([
-        `[${emergencyData.timestamp}] 🚨 Emergency alert generated: Mapped ${generatedId}`,
-        `[${emergencyData.timestamp}] 📡 Auto-GPS mapping successful: Assigned Ward 3 District Centroid.`,
-        `[${emergencyData.timestamp}] 🏢 Auto-routed directly to the [${metrics.dept}]`,
-        `[${emergencyData.timestamp}] ⏱️ Strict SLA Timer initialized at ${metrics.sla} (${metrics.priority} Priority).`,
-        `[${emergencyData.timestamp}] 📳 SMS grievance receipt broadcasted to reporter's device.`
+        `[${alertObj.timestamp}] 🚨 Emergency complaint saved with ID: ${savedId}`,
+        `[${alertObj.timestamp}] 🏢 Routed to: ${savedDept}`,
+        `[${alertObj.timestamp}] ⏱️ SLA initialized: ${alertObj.sla || metrics.sla} (${alertObj.priority || metrics.priority} Priority).`,
+        `[${alertObj.timestamp}] ✅ Visible in My Complaints, Department Panel, and Admin Panel.`
       ]);
+    } catch (err) {
+      console.error('Emergency complaint submission failed:', err);
+      setSubmitError(err.message || 'Failed to submit emergency complaint. Please try again.');
+    } finally {
       setIsSubmitting(false);
-    }, 1500);
+    }
   };
 
   // Simulate Officer Actions
@@ -603,11 +627,20 @@ export default function EmergencyHelp() {
                   </div>
                 </div>
 
-                <button type="submit" className="btn btn-danger w-100 py-2.5 rounded-pill shadow fw-bold border-0 bg-danger hover-danger-dark" disabled={isSubmitting || !photoUploaded}>
+                {submitError && (
+                  <div className="alert alert-danger rounded-3 py-2 px-3 small d-flex justify-content-between align-items-center gap-2 mb-3" role="alert">
+                    <span><i className="bi bi-exclamation-triangle-fill me-1"></i>{submitError}</span>
+                    <button type="button" className="btn btn-sm btn-outline-danger rounded-pill px-2.5 flex-shrink-0" onClick={handleEmergencySubmit} disabled={isSubmitting}>
+                      Retry
+                    </button>
+                  </div>
+                )}
+
+                <button type="submit" className="btn btn-danger w-100 py-2.5 rounded-pill shadow fw-bold border-0 bg-danger hover-danger-dark" disabled={isSubmitting}>
                   {isSubmitting ? (
                     <>
                       <span className="spinner-border spinner-border-sm me-1.5" role="status"></span>
-                      Broadcasting Incident Coordinate...
+                      Submitting Emergency Complaint...
                     </>
                   ) : (
                     <>
@@ -615,12 +648,6 @@ export default function EmergencyHelp() {
                     </>
                   )}
                 </button>
-                
-                {!photoUploaded && (
-                  <span className="text-danger d-block text-center mt-2" style={{ fontSize: '0.65rem' }}>
-                    <i className="bi bi-info-circle-fill"></i> You must upload a photo proof to submit the emergency alert.
-                  </span>
-                )}
 
               </form>
 
@@ -636,9 +663,20 @@ export default function EmergencyHelp() {
                 {/* 1. DISPATCHED CASE METRIC SHEET */}
                 <div className="card border-0 p-4 shadow-sm bg-white rounded-4" style={{ borderLeft: '5px solid #10b981' }}>
                   <div className="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
-                    <span className="badge bg-success-soft text-success rc-badge">LIVE CASE ACTIVE</span>
-                    <strong className="font-monospace text-primary" style={{ fontSize: '0.8rem' }}>{activeAlert.emergencyId}</strong>
+                    <span className="badge bg-success-soft text-success rc-badge">SAVED IN FIREBASE</span>
+                    <strong className="font-monospace text-primary" style={{ fontSize: '0.8rem' }}>{activeAlert.complaintId || activeAlert.emergencyId}</strong>
                   </div>
+                  {setActivePage && (
+                    <div className="mb-3">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-success rounded-pill px-3 fw-bold"
+                        onClick={() => setActivePage('Complaints')}
+                      >
+                        <i className="bi bi-file-earmark-text-fill me-1"></i> View in My Complaints
+                      </button>
+                    </div>
+                  )}
 
                   <h5 className="fw-extrabold text-secondary mb-1">{activeAlert.subtype}</h5>
                   <p className="text-muted text-xxs mb-3"><i className="bi bi-geo-alt-fill text-danger"></i> {activeAlert.gps}</p>
