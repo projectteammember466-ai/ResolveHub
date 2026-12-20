@@ -31,9 +31,10 @@
 11. [Environment Variables](#-environment-variables)
 12. [Deployment](#-deployment)
 13. [Security](#-security)
-14. [Known Limitations](#-known-limitations)
-15. [Roadmap](#-roadmap)
-16. [Author](#-author)
+14. [Automated Testing](#-automated-testing)
+15. [Known Limitations](#-known-limitations)
+16. [Roadmap](#-roadmap)
+17. [Author](#-author)
 
 ---
 
@@ -95,12 +96,14 @@
 
 > ⚠️ These are **dedicated non-admin demo accounts with fake data only** (marked `isDemo: true` in Firestore). Do not store real personal data under them. Reset or remove them if the repository remains public long-term.
 
-| Role | Email | Password | Auth Verification | API Verification (`GET /api/complaints`) | What you can try |
-|---|---|---|---|---|---|
-| 👤 Citizen | `demo.citizen@resolvehub.example` | `RHc!faG21Awo9` | `200 OK` | `200 OK` | File complaints, save drafts, track status, submit feedback |
-| 🏢 Department Officer | `demo.officer@resolvehub.example` | `RHo!TS-EHnIC9` | `200 OK` | `200 OK` | Review ULB complaints, assign workers, update statuses |
-| 👷 Field Worker | `demo.worker@resolvehub.example` | `RHw!0QXx25mA9` | `200 OK` | `200 OK` | View assigned tasks and upload resolution proof |
-| 🛠️ Admin | *Admin account available on request* | — | Skipped (production data exists) | — | Contact repository owner for admin access |
+| Role | Email | Password | Portal Tab | What you can try |
+|---|---|---|---|---|
+| 👤 Citizen | `citizen@rajasthan.gov.in` | `Citizen@123` | Citizen | File complaints, save drafts, track status, submit feedback |
+| 🏢 Department Officer | `officer@rajasthan.gov.in` | `Officer@123` | Dept/Worker | Review ULB complaints, assign workers, update statuses |
+| 👷 Field Worker | `worker@rajasthan.gov.in` | `Worker@123` | Dept/Worker | View assigned tasks and upload resolution proof |
+| 🛠️ Admin | `admin@rajasthan.gov.in` | `Admin@123` | Admin | Manage users, departments, workers, and all complaints |
+
+> **Note:** Admin also needs an access code, available on request.
 
 **Google sign-in:** You can also sign in with Google on the live app via **Continue with Google** (creates/syncs a `Citizen` profile).
 
@@ -491,9 +494,39 @@ Both Vercel and Render auto-deploy on pushes to `main`. Full configuration detai
 - **Helmet headers** enabled on Express responses (`nosniff`, `frameguard: deny`), plus security headers in `frontend/vercel.json`.
 - **Firestore security rules** are maintained in `firestore.rules`.
 - **No secrets in Git:** `.env*`, service-account JSON keys, private keys, `.vercel/`, and `deployment-reports/` are ignored.
-- Non-admin demo accounts are isolated with `isDemo: true` and fake `.example` emails.
+- Demo accounts are marked `isDemo: true` in Firestore and must hold fake data only. No credentials or temporary hints are displayed in the UI.
 
 Found a vulnerability? Please open a private security advisory on GitHub instead of a public issue.
+
+---
+
+## 🧪 Automated Testing
+
+Automated read-only API and browser tests live in the standalone [`e2e/`](e2e/) package (using `@playwright/test` as a `devDependency` so Vercel and Render builds stay unaffected).
+
+### Commands
+
+```bash
+cd e2e
+npm install
+npx playwright install chromium
+
+npm run test:api   # Read-only API, Auth, and RBAC checks
+npm run test:e2e   # Read-only Chromium browser checks
+npm test           # Run full API + browser test suite
+```
+
+Target URLs default to production (`BASE_URL=https://resolve-hub-pink.vercel.app`, `API_URL=https://resolvehub-api-01gu.onrender.com`) and can be overridden with environment variables for local testing.
+
+### Coverage
+
+- **API tests (`e2e/tests/api.spec.js`):** Waits up to 90s for Render cold start; verifies `/health`, `/api/health`, `/api/health/deep` return `200`; verifies `/api/complaints` rejects unauthenticated requests (`401`); checks Firebase REST sign-in, `/api/auth/me` role, and `/api/complaints` (`200`) for all 4 roles; verifies wrong password rejection; verifies read-only RBAC (`403` when Citizen calls `/api/users` or `/api/audit-logs`).
+- **Browser tests (`e2e/tests/app.spec.js`):** Confirms `/login` returns `200` with no Firebase or CORS console errors; verifies login tabs show none of the removed temp hints, passwords, or `Code:` values; checks wrong-password error alert; signs in via UI, confirms role/dashboard, and logs out for Citizen, Officer, and Worker (Admin UI test runs only when `ADMIN_ACCESS_CODE` is provided).
+
+### Latest Test Run (2026-12-20)
+
+- Frontend production build (`frontend/npm run build`): `PASS` (0 credential hints in `dist/`)
+- Live API & E2E verification suite: executed after production deploy (results recorded in local `deployment-reports/TEST_REPORT.md`).
 
 ---
 

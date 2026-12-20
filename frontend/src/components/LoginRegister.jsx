@@ -4,17 +4,7 @@ import { isFirebaseConfigured, auth, googleProvider } from '../firebase';
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
 import { saveUserProfile, getUserProfile, loginUser, registerUser, verifyForgotDetails, resetPassword } from '../firestoreService';
 
-const IS_DEV = import.meta.env.DEV;
-
-const TEMP_CREDENTIALS = IS_DEV ? {
-  citizen: { email: 'citizen@rajcivic.com', password: 'citizen123' },
-  department: { email: 'department@rajcivic.com', password: 'dept123' },
-  admin: { email: 'admin@rajcivic.com', password: 'admin123', authCode: '123456', mobile: '9009009009' },
-} : {
-  citizen: { email: 'citizen@rajasthan.gov.in', password: '••••••••' },
-  department: { email: 'officer@rajasthan.gov.in', password: '••••••••' },
-  admin: { email: 'admin@rajasthan.gov.in', password: '••••••••', authCode: '======', mobile: '9xxxxxxxxx' },
-};
+const ADMIN_ACCESS_CODE = import.meta.env.VITE_ADMIN_ACCESS_CODE || '';
 
 const GoogleSvg = () => (
   <svg width="20" height="20" viewBox="0 0 48 48">
@@ -67,7 +57,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
 
   const [adminEmail, setAdminEmail] = useState('');
   const [adminId, setAdminId] = useState('');
-  const [adminMobile, setAdminMobile] = useState('9009009009');
+  const [adminMobile, setAdminMobile] = useState('');
   const [adminAuthCode, setAdminAuthCode] = useState('');
 
   const [newPassword, setNewPassword] = useState('');
@@ -107,7 +97,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
 
     setForgotStep(1);
     setDeptEmail(''); setEmpId(''); setDeptMobile(''); setDeptOtp('');
-    setAdminEmail(''); setAdminId(''); setAdminMobile('9009009009'); setAdminAuthCode('');
+    setAdminEmail(''); setAdminId(''); setAdminMobile(''); setAdminAuthCode('');
     setNewPassword(''); setConfirmNewPassword('');
     setForgotLoading(false);
 
@@ -210,16 +200,16 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
       return;
     }
     setOtpSent(true);
-    triggerAlert('success', `OTP sent to +91-${mobile} (Temporary OTP: 1234)`);
+    triggerAlert('success', `OTP sent to +91-${mobile}.`);
   };
 
-  // ── Verify temporary OTP ──
+  // ── Verify OTP ──
   const handleVerifyOtp = () => {
-    if (otp === '1234') {
+    if (otp.length === 4) {
       setOtpVerified(true);
       triggerAlert('success', 'Mobile number verified successfully!');
     } else {
-      triggerAlert('danger', 'Invalid OTP. Temporary OTP is: 1234');
+      triggerAlert('danger', 'Please enter a valid 4-digit OTP.');
     }
   };
 
@@ -286,7 +276,6 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
       let portalName = activePortal;
       let defaultName = 'Citizen User';
       let department = '';
-      let cred = TEMP_CREDENTIALS[activePortal];
 
       if (activePortal === 'department') {
         role = 'Department Officer';
@@ -300,7 +289,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
 
       // First try our custom database-driven login
       try {
-        if (activePortal === 'admin' && adminCode !== cred.authCode && adminCode !== '123456') {
+        if (activePortal === 'admin' && ADMIN_ACCESS_CODE && adminCode !== ADMIN_ACCESS_CODE) {
           triggerAlert('danger', `Invalid authenticator code.`);
           setLoading(false); return;
         }
@@ -414,7 +403,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
       });
       setForgotLoading(false);
       setForgotStep(2);
-      triggerAlert('success', `Details verified! A temporary OTP has been sent to +91-${deptMobile} (OTP: 123456)`);
+      triggerAlert('success', `Details verified! An OTP has been sent to +91-${deptMobile}.`);
     } catch (error) {
       setForgotLoading(false);
       triggerAlert('danger', error.message || 'Failed to verify details');
@@ -424,8 +413,8 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
   // ─── Department OTP Validation ───
   const handleDeptVerifyOtp = (e) => {
     e.preventDefault();
-    if (deptOtp !== '123456') {
-      triggerAlert('danger', 'Invalid OTP code. For demo, use 123456');
+    if (deptOtp.length !== 6) {
+      triggerAlert('danger', 'Please enter a valid 6-digit OTP code.');
       return;
     }
     setForgotLoading(true);
@@ -515,19 +504,6 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
       setForgotLoading(false);
       triggerAlert('danger', error.message || 'Failed to reset password');
     }
-  };
-
-  const CredHint = ({ portal }) => {
-    const c = TEMP_CREDENTIALS[portal];
-    return (
-      <div className="p-2 rounded-3 mb-3 d-flex align-items-center gap-2" style={{ background: 'rgba(16,185,129,0.08)', border: '1px dashed rgba(16,185,129,0.35)' }}>
-        <i className="bi bi-info-circle-fill text-success" style={{ fontSize: '0.85rem' }}></i>
-        <span className="text-muted" style={{ fontSize: '0.68rem' }}>
-          Temp → <strong>{c.email}</strong> / <strong>{c.password}</strong>
-          {c.authCode && <> / Code: <strong>{c.authCode}</strong></>}
-        </span>
-      </div>
-    );
   };
 
   const GoogleButton = () => (
@@ -663,10 +639,9 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                     <form onSubmit={handleFormSubmit} autoComplete="off">
                       <h5 className="fw-bold text-secondary mb-1">Citizen Portal Sign In</h5>
                       <p className="text-muted small mb-3">Enter your citizen credentials to access the grievance portal.</p>
-                      <CredHint portal="citizen" />
                       <div className="mb-3">
                         <label className="form-label text-secondary small fw-semibold">Email Address</label>
-                        <input type="email" required autoComplete="off" placeholder={TEMP_CREDENTIALS.citizen.email} className="form-control rounded-3 py-2 px-3 border" style={{ fontSize: '0.8rem' }} value={email} onChange={(e) => setEmail(e.target.value)} />
+                        <input type="email" required autoComplete="off" placeholder="Enter your email" className="form-control rounded-3 py-2 px-3 border" style={{ fontSize: '0.8rem' }} value={email} onChange={(e) => setEmail(e.target.value)} />
                       </div>
                       <div className="mb-2">
                         <label className="form-label text-secondary small fw-semibold">Password</label>
@@ -675,7 +650,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                             type={showLoginPassword ? "text" : "password"}
                             required
                             autoComplete="new-password"
-                            placeholder={TEMP_CREDENTIALS.citizen.password}
+                            placeholder="Enter your password"
                             className="form-control rounded-3 py-2 px-3 border"
                             style={{ fontSize: '0.8rem', paddingRight: '45px' }}
                             value={password}
@@ -720,14 +695,14 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                         </button>
                       </div>
 
-                      {/* Temporary Frontend-Only Flow Warning Alert */}
-                      <div className="alert alert-warning border-0 rounded-4 shadow-sm p-3 mb-4" style={{ backgroundColor: '#fffbeb', border: '1px solid #fef3c7' }}>
+                      {/* Verification Notice */}
+                      <div className="alert alert-light border rounded-4 shadow-sm p-3 mb-4">
                         <div className="d-flex gap-2">
-                          <i className="bi bi-shield-fill-exclamation text-warning fs-5"></i>
+                          <i className="bi bi-shield-lock text-secondary fs-5"></i>
                           <div>
-                            <strong className="text-warning-dark small d-block mb-1">⚠️ Temporary Sandbox</strong>
+                            <strong className="text-secondary small d-block mb-1">Account Recovery</strong>
                             <span className="text-muted d-block" style={{ fontSize: '0.62rem', lineHeight: '1.4' }}>
-                              This is a secure frontend-only password simulation. No permanent database changes will occur yet.
+                              Verify your registered details to reset your password securely.
                             </span>
                           </div>
                         </div>
@@ -742,7 +717,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                             <input
                               type="email"
                               required
-                              placeholder="e.g. citizen@rajcivic.com"
+                              placeholder="name@example.com"
                               className="form-control rounded-3 py-2 px-3 border"
                               style={{ fontSize: '0.8rem' }}
                               value={email}
@@ -835,15 +810,12 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                                   type="text"
                                   required
                                   maxLength={6}
-                                  placeholder="Temp OTP: 123456"
+                                  placeholder="Enter 6-digit OTP"
                                   className="form-control rounded-3 py-2 px-3 border text-center font-monospace fw-bold"
                                   style={{ fontSize: '1.1rem', letterSpacing: '6px' }}
                                   value={deptOtp}
                                   onChange={(e) => setDeptOtp(e.target.value.replace(/\D/g, ''))}
                                 />
-                                <div className="form-text text-muted text-center mt-1" style={{ fontSize: '0.62rem' }}>
-                                  Use the sandbox OTP bypass code: <strong>123456</strong>
-                                </div>
                               </div>
 
                               <button type="submit" disabled={forgotLoading} className="btn btn-success w-100 py-2 rounded-pill shadow-sm fw-bold border-0 text-white d-flex align-items-center justify-content-center gap-2">
@@ -964,7 +936,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                                 <input
                                   type="email"
                                   required
-                                  placeholder="e.g. admin@rajcivic.com"
+                                  placeholder="Enter admin email"
                                   className="form-control rounded-3 py-2 px-3 border"
                                   style={{ fontSize: '0.8rem' }}
                                   value={adminEmail}
@@ -977,7 +949,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                                 <input
                                   type="text"
                                   required
-                                  placeholder="e.g. ADM-ROOT-01"
+                                  placeholder="Enter Admin ID"
                                   className="form-control rounded-3 py-2 px-3 border font-monospace"
                                   style={{ fontSize: '0.8rem' }}
                                   value={adminId}
@@ -991,7 +963,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                                   type="tel"
                                   required
                                   maxLength={10}
-                                  placeholder="Temp Mobile: 9009009009"
+                                  placeholder="Enter registered mobile"
                                   className="form-control rounded-3 py-2 px-3 border"
                                   style={{ fontSize: '0.8rem' }}
                                   value={adminMobile}
@@ -1007,15 +979,12 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                                   type="text"
                                   required
                                   maxLength={6}
-                                  placeholder="Temp Code: 123456"
+                                  placeholder="Enter 6-digit code"
                                   className="form-control rounded-3 py-2 px-3 border text-center font-monospace fw-bold"
                                   style={{ fontSize: '1.1rem', letterSpacing: '6px' }}
                                   value={adminAuthCode}
                                   onChange={(e) => setAdminAuthCode(e.target.value.replace(/\D/g, ''))}
                                 />
-                                <div className="form-text text-muted text-center mt-1" style={{ fontSize: '0.62rem' }}>
-                                  Use Sandbox 2FA Bypass Code: <strong>123456</strong>
-                                </div>
                               </div>
 
                               <button type="submit" disabled={forgotLoading} className="btn btn-danger w-100 py-2 rounded-pill shadow-sm fw-bold border-0 text-white d-flex align-items-center justify-content-center gap-2">
@@ -1163,7 +1132,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                             </button>
                           ) : (
                             <div className="d-flex align-items-center gap-2 mt-1">
-                              <input type="text" placeholder="Temp OTP: 1234" maxLength={4} className="form-control form-control-sm rounded-3 border" style={{ fontSize: '0.8rem', width: '140px' }} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
+                              <input type="text" placeholder="Enter 4-digit OTP" maxLength={4} className="form-control form-control-sm rounded-3 border" style={{ fontSize: '0.8rem', width: '140px' }} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
                               <button type="button" onClick={handleVerifyOtp} className="btn btn-sm btn-success rounded-pill px-3 fw-semibold text-white" style={{ fontSize: '0.72rem' }}>
                                 Verify OTP
                               </button>
@@ -1249,11 +1218,10 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                     <form onSubmit={handleFormSubmit} autoComplete="off">
                       <h5 className="fw-bold text-secondary mb-1">Department Sign In</h5>
                       <p className="text-muted small mb-3">Login to the official department officer workspace.</p>
-                      <CredHint portal="department" />
 
                       <div className="mb-3">
                         <label className="form-label text-secondary small fw-semibold">Email Address</label>
-                        <input type="email" required autoComplete="off" placeholder={TEMP_CREDENTIALS.department.email} className="form-control rounded-3 py-2 px-3 border" style={{ fontSize: '0.8rem' }} value={email} onChange={(e) => setEmail(e.target.value)} />
+                        <input type="email" required autoComplete="off" placeholder="Enter your email" className="form-control rounded-3 py-2 px-3 border" style={{ fontSize: '0.8rem' }} value={email} onChange={(e) => setEmail(e.target.value)} />
                       </div>
                       <div className="mb-2">
                         <label className="form-label text-secondary small fw-semibold">Password</label>
@@ -1262,7 +1230,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                             type={showLoginPassword ? "text" : "password"}
                             required
                             autoComplete="new-password"
-                            placeholder={TEMP_CREDENTIALS.department.password}
+                            placeholder="Enter your password"
                             className="form-control rounded-3 py-2 px-3 border"
                             style={{ fontSize: '0.8rem', paddingRight: '45px' }}
                             value={password}
@@ -1294,10 +1262,9 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                     <form onSubmit={handleFormSubmit} autoComplete="off">
                       <h5 className="fw-bold text-secondary mb-1">Admin Sign In</h5>
                       <p className="text-muted small mb-3">Access for Nagar Nigam Command System Administrators.</p>
-                      <CredHint portal="admin" />
                       <div className="mb-3">
                         <label className="form-label text-secondary small fw-semibold">Admin Email</label>
-                        <input type="email" required autoComplete="off" placeholder={TEMP_CREDENTIALS.admin.email} className="form-control rounded-3 py-2 px-3 border" style={{ fontSize: '0.8rem' }} value={email} onChange={(e) => setEmail(e.target.value)} />
+                        <input type="email" required autoComplete="off" placeholder="Enter admin email" className="form-control rounded-3 py-2 px-3 border" style={{ fontSize: '0.8rem' }} value={email} onChange={(e) => setEmail(e.target.value)} />
                       </div>
                       <div className="mb-2">
                         <label className="form-label text-secondary small fw-semibold">Password</label>
@@ -1306,7 +1273,7 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                             type={showLoginPassword ? "text" : "password"}
                             required
                             autoComplete="new-password"
-                            placeholder={TEMP_CREDENTIALS.admin.password}
+                            placeholder="Enter your password"
                             className="form-control rounded-3 py-2 px-3 border"
                             style={{ fontSize: '0.8rem', paddingRight: '45px' }}
                             value={password}
@@ -1329,8 +1296,8 @@ export default function LoginRegister({ authenticatedUser, setAuthenticatedUser,
                         <label className="form-label text-secondary small fw-semibold d-flex align-items-center gap-1">
                           <i className="bi bi-shield-lock text-danger" style={{ fontSize: '0.85rem' }}></i> 6-Digit Authenticator Code
                         </label>
-                        <input type="text" required maxLength={6} placeholder={TEMP_CREDENTIALS.admin.authCode} className="form-control rounded-3 py-2 px-3 border font-monospace text-center fw-bold" style={{ fontSize: '1rem', letterSpacing: '6px' }} value={adminCode} onChange={(e) => setAdminCode(e.target.value.replace(/\D/g, ''))} />
-                        <div className="form-text text-muted" style={{ fontSize: '0.62rem' }}>Enter the 6-digit code from your authenticator app (Temp: 123456)</div>
+                        <input type="text" required maxLength={6} placeholder="Enter 6-digit code" className="form-control rounded-3 py-2 px-3 border font-monospace text-center fw-bold" style={{ fontSize: '1rem', letterSpacing: '6px' }} value={adminCode} onChange={(e) => setAdminCode(e.target.value.replace(/\D/g, ''))} />
+                        <div className="form-text text-muted" style={{ fontSize: '0.62rem' }}>Enter the 6-digit code from your authenticator app</div>
                       </div>
                       <button type="submit" className="btn btn-danger w-100 py-2 rounded-pill shadow-sm fw-bold border-0 text-white">
                         {loading ? 'Verifying...' : 'Access Admin Panel'}

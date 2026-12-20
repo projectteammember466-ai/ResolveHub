@@ -78,3 +78,8 @@ firebase-admin*.json
 *-adminsdk-*.json
 *.pem
 *.key
+
+# E2E test outputs and dependencies
+e2e/node_modules/
+e2e/test-results/
+e2e/playwright-report/
