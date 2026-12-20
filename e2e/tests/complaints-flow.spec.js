@@ -56,10 +56,10 @@ test.describe('Complaint Flow, My Complaints & Mock Removal', () => {
   });
 
   test('dashboard renders zero hardcoded mock complaints (RJC-2026-9921 etc.)', async ({ page }) => {
-    await signInUi(page, DEMO_USERS.admin);
+    await signInUi(page, DEMO_USERS.officer);
     await page.getByRole('button', { name: 'User menu' }).first().click();
-    await page.locator('a:visible, button:visible').filter({ hasText: /Admin Dashboard|Dashboard/i }).first().click();
-    await page.waitForTimeout(2000);
+    await page.locator('a:visible, button:visible').filter({ hasText: /Department Dashboard|Dashboard/i }).first().click();
+    await page.waitForTimeout(2500);
     const text = await page.locator('body').innerText();
     for (const fakeId of ['RJC-2026-9921', 'RJC-2026-9812', 'RJC-2026-9704', 'RJC-2026-9322']) {
       expect(text, `Found removed mock ID ${fakeId}`).not.toContain(fakeId);
@@ -70,6 +70,7 @@ test.describe('Complaint Flow, My Complaints & Mock Removal', () => {
     await signInUi(page, DEMO_USERS.citizen);
     await page.locator('nav a').filter({ hasText: /^My Complaints$/i }).first().click();
     await expect(page.getByTestId('my-complaints-total')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('Loading your complaints...')).toBeHidden({ timeout: 20000 });
     const bodyText = await page.locator('body').innerText();
     expect(bodyText).not.toContain('RJC-2026-9921');
     const total = Number(await page.getByTestId('my-complaints-total').innerText());
