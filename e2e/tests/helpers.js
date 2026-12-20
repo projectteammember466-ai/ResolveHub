@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, '..');
+const REPO_ROOT = path.resolve(__dirname, '../..');
 
 export const BASE_URL = process.env.BASE_URL || 'https://resolve-hub-pink.vercel.app';
 export const API_URL = process.env.API_URL || 'https://resolvehub-api-01gu.onrender.com';

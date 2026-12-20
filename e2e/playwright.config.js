@@ -15,6 +15,7 @@ export default defineConfig({
   use: {
     baseURL: BASE_URL,
     headless: true,
+    channel: process.env.PW_CHANNEL || undefined,
     ignoreHTTPSErrors: true,
     screenshot: 'only-on-failure',
     trace: 'off'

@@ -11,16 +11,15 @@ const FORBIDDEN_TEXTS = [
 ];
 
 async function navigateToLogin(page) {
-  await page.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle' });
-  // If navbar shows "Login" or "Sign In" (since SPA defaults to Home when client route isn't mapped), click it
-  const hasPortalTab = await page.getByRole('button', { name: /Citizen/i }).first().isVisible().catch(() => false);
-  if (!hasPortalTab) {
+  await page.goto(`${BASE_URL}/login`, { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(1000);
+  const deptTab = page.getByRole('button', { name: /Dept\/Worker/i });
+  if (!(await deptTab.isVisible().catch(() => false))) {
     const loginNav = page.locator('nav button, header button, button').filter({ hasText: /Login|Sign In/i }).first();
-    if (await loginNav.isVisible().catch(() => false)) {
-      await loginNav.click();
-    }
+    await expect(loginNav).toBeVisible({ timeout: 20000 });
+    await loginNav.click();
   }
-  await expect(page.getByRole('button', { name: /Dept\/Worker/i })).toBeVisible({ timeout: 15000 });
+  await expect(deptTab).toBeVisible({ timeout: 20000 });
 }
 
 test.describe('ResolveHub Read-Only Browser E2E Tests', () => {
@@ -48,7 +47,7 @@ test.describe('ResolveHub Read-Only Browser E2E Tests', () => {
   test('login page contains no temporary hints, demo passwords, or "Code:" text across all portal tabs', async ({ page }) => {
     await navigateToLogin(page);
 
-    for (const tabName of [/Citizen/i, /Dept\/Worker/i, /Admin/i]) {
+    for (const tabName of [/^🧑 Citizen$/i, /^🏢 Dept\/Worker$/i, /^🔑 Admin$/i]) {
       await page.getByRole('button', { name: tabName }).click();
       await page.waitForTimeout(300);
       const bodyText = await page.locator('body').innerText();
@@ -78,21 +77,44 @@ test.describe('ResolveHub Read-Only Browser E2E Tests', () => {
       await page.locator('input[type="password"]').fill(user.password);
       await page.locator('button[type="submit"]').click();
 
-      // Verify logged-in role card appears on Login page
-      await expect(page.getByText(user.expectedRole, { exact: false })).toBeVisible({ timeout: 25000 });
+      // Wait until authenticated view renders (either Profile redirect or logged-in card)
+      await expect(
+        page.getByText(/My Official Profile|Portal Access:|Welcome back!/i).first()
+      ).toBeVisible({ timeout: 25000 });
 
-      // Navigate to Dashboard via the logged-in view button if still visible
-      const dashBtn = page.getByRole('button', { name: /Go to Dashboard/i });
-      if (await dashBtn.isVisible().catch(() => false)) {
-        await dashBtn.click();
+      // Wait briefly for redirect to Profile if still on Login card
+      await page.waitForTimeout(1600);
+
+      // Verify stored authenticated user has the exact expected role
+      const storedUser = await page.evaluate(() => {
+        try { return JSON.parse(localStorage.getItem('rajcivic_user') || 'null'); } catch { return null; }
+      });
+      expect(storedUser?.email).toBe(user.email);
+      expect(storedUser?.role).toBe(user.expectedRole);
+
+      // Open User menu dropdown in Navbar -> go to Dashboard
+      const userMenuBtn = page.getByRole('button', { name: 'User menu' }).first();
+      await expect(userMenuBtn).toBeVisible({ timeout: 15000 });
+      await userMenuBtn.click();
+      await page.waitForTimeout(400);
+
+      const dashItem = page.locator('a:visible, button:visible').filter({ hasText: /Dashboard/i }).first();
+      if (await dashItem.isVisible().catch(() => false)) {
+        await dashItem.click();
         await page.waitForTimeout(1500);
+        await expect(userMenuBtn).toBeVisible({ timeout: 15000 });
+        await userMenuBtn.click();
+        await page.waitForTimeout(400);
       }
 
-      // Sign out cleanly
-      const signOutBtn = page.getByRole('button', { name: /Sign Out|Logout|Log Out/i }).first();
-      await expect(signOutBtn).toBeVisible({ timeout: 15000 });
-      await signOutBtn.click();
+      // Sign out cleanly using the visible Sign Out control inside the open dropdown
+      const signOutItem = page.locator('button:visible, a:visible').filter({ hasText: /Sign Out/i }).first();
+      await expect(signOutItem).toBeVisible({ timeout: 10000 });
+      await signOutItem.click();
       await page.waitForTimeout(1000);
+      // Verify localStorage session cleared
+      const afterLogout = await page.evaluate(() => localStorage.getItem('rajcivic_user'));
+      expect(afterLogout).toBeNull();
     });
   }
 
